@@ -2,7 +2,7 @@
 *.class
 
 # Log file
-*.log
+logs/*.txt
 
 # BlueJ files
 *.ctxt
@@ -26,5 +26,5 @@ replay_pid*
 out/
 .idea/
 .vscode/
-logs/*.txt
+
 db.properties
