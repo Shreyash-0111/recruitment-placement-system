@@ -7,6 +7,7 @@ public class RecruitmentApp {
 
     public static void main(String[] args) {
         CandidateMenu candidateMenu = new CandidateMenu();
+        CompanyMenu companyMenu = new CompanyMenu();
         boolean running = true;
 
         while (running) {
@@ -29,7 +30,10 @@ public class RecruitmentApp {
                 case 1:
                     candidateMenu.run();
                     break;
-                case 2: case 3: case 4: case 5: case 6: case 7: case 8:
+                case 2:
+                    companyMenu.run();
+                    break;
+                case 3: case 4: case 5: case 6: case 7: case 8:
                     System.out.println("This module will be added in a later stage.");
                     break;
                 case 9:
