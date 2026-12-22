@@ -7,11 +7,15 @@ import java.time.Year;
 import java.util.List;
 
 import dao.ApplicationDAO;
+import exception.ApplicationNotFoundException;
 import exception.CandidateNotEligibleException;
 import exception.CandidateNotFoundException;
 import exception.DuplicateApplicationException;
+import exception.InvalidStatusTransitionException;
 import exception.JobNotFoundException;
 import model.Application;
+import model.ApplicationHistory;
+import model.ApplicationStatus;
 import model.Candidate;
 import model.EligibilityResult;
 import model.Job;
@@ -93,6 +97,83 @@ public class ApplicationService {
     public List<Application> getApplicationsByJob(String jobCode) throws SQLException, JobNotFoundException {
         Job job = jobService.getByCode(jobCode);
         return dao.findByJob(job.getJobId());
+    }
+
+    // ---------- workflow: moving an application through the statuses ----------
+
+    public Application getByCode(String code) throws SQLException, ApplicationNotFoundException {
+        Application a = (code == null) ? null : dao.findByCode(code.trim().toUpperCase());
+        if (a == null) {
+            throw new ApplicationNotFoundException("No application found with code " + code);
+        }
+        return a;
+    }
+
+    /** The statuses this application is allowed to move to next (empty if it is final). */
+    public List<ApplicationStatus> getAllowedNextStatuses(Application a) {
+        return WorkflowRules.nextStatuses(ApplicationStatus.fromDb(a.getApplicationStatus()));
+    }
+
+    /**
+     * The single gate for every status change. Interview, Offer and Placement modules will call this too.
+     * Checks the workflow rules, saves the change plus a history row, and writes the activity log.
+     */
+    public Application changeStatus(String applicationCode, String newStatusText, String remarks)
+            throws SQLException, ApplicationNotFoundException, InvalidStatusTransitionException {
+
+        Application app = getByCode(applicationCode);
+        ApplicationStatus target = ApplicationStatus.parse(newStatusText);
+        ApplicationStatus current = ApplicationStatus.fromDb(app.getApplicationStatus());
+        String note = (remarks == null || remarks.trim().isEmpty()) ? null : remarks.trim();
+
+        if (current == target) {
+            throw new InvalidStatusTransitionException(app.getApplicationCode() + " is already " + current + ".");
+        }
+        if (WorkflowRules.isFinal(current)) {
+            throw new InvalidStatusTransitionException(app.getApplicationCode() + " is " + current
+                    + ", which is a final status. No further changes are allowed.");
+        }
+        if (!WorkflowRules.canMove(current, target)) {
+            throw new InvalidStatusTransitionException("Invalid move: " + current + " -> " + target
+                    + ". From " + current + " you can only go to: " + WorkflowRules.nextStatuses(current));
+        }
+        if (!"ELIGIBLE".equals(app.getEligibilityStatus())
+                && target != ApplicationStatus.REJECTED && target != ApplicationStatus.WITHDRAWN) {
+            throw new InvalidStatusTransitionException(app.getApplicationCode() + " is "
+                    + app.getEligibilityStatus() + ". It can only be moved to REJECTED or WITHDRAWN.");
+        }
+        if (target == ApplicationStatus.REJECTED && note == null) {
+            throw new IllegalArgumentException("A reason (remarks) is required when rejecting an application.");
+        }
+        if (note != null && note.length() > 500) {
+            throw new IllegalArgumentException("Remarks are too long (max 500 characters).");
+        }
+
+        boolean saved = dao.updateStatus(app.getApplicationId(), current.name(), target.name(), note,
+                AppConstants.CURRENT_USER_ID);
+        if (!saved) {
+            throw new InvalidStatusTransitionException("The status of " + app.getApplicationCode()
+                    + " was changed by someone else. Please view it again and retry.");
+        }
+
+        ActivityLogger.log(logMessage(app.getApplicationCode(), current, target));
+        app.setApplicationStatus(target.name());
+        return app;
+    }
+
+    public List<ApplicationHistory> getHistory(String applicationCode)
+            throws SQLException, ApplicationNotFoundException {
+        return dao.findHistory(getByCode(applicationCode).getApplicationId());
+    }
+
+    private String logMessage(String code, ApplicationStatus from, ApplicationStatus to) {
+        switch (to) {
+            case SHORTLISTED: return "Candidate Shortlisted: " + code;
+            case SELECTED:    return "Candidate Selected: " + code;
+            case REJECTED:    return "Candidate Rejected: " + code;
+            case WITHDRAWN:   return "Application Withdrawn: " + code;
+            default:          return "Application Status Changed: " + code + " (" + from + " -> " + to + ")";
+        }
     }
 
     // ---------- the 7 eligibility checks, in the order of the specification ----------

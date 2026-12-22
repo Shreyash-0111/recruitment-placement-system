@@ -1,13 +1,17 @@
 package app;
 
 import java.sql.SQLException;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 
+import exception.ApplicationNotFoundException;
 import exception.CandidateNotEligibleException;
 import exception.CandidateNotFoundException;
 import exception.DuplicateApplicationException;
+import exception.InvalidStatusTransitionException;
 import exception.JobNotFoundException;
 import model.Application;
+import model.ApplicationHistory;
 import model.Candidate;
 import model.EligibilityResult;
 import model.Job;
@@ -16,6 +20,8 @@ import util.InputUtil;
 
 /** Console menu for the Application module. Talks only to ApplicationService. */
 public class ApplicationMenu {
+
+    private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private final ApplicationService service = new ApplicationService();
 
@@ -29,7 +35,9 @@ public class ApplicationMenu {
             System.out.println("3. View All Applications");
             System.out.println("4. View Applications of a Candidate");
             System.out.println("5. View Applications for a Job");
-            System.out.println("6. Back");
+            System.out.println("6. Update Application Status");
+            System.out.println("7. View Application History");
+            System.out.println("8. Back");
             int choice = InputUtil.readInt("Enter choice: ");
 
             try {
@@ -39,14 +47,19 @@ public class ApplicationMenu {
                     case 3: printTable(service.getAllApplications()); break;
                     case 4: byCandidate(); break;
                     case 5: byJob(); break;
-                    case 6: back = true; break;
-                    default: System.out.println("Invalid choice. Enter 1-6.");
+                    case 6: updateStatus(); break;
+                    case 7: history(); break;
+                    case 8: back = true; break;
+                    default: System.out.println("Invalid choice. Enter 1-8.");
                 }
             } catch (DuplicateApplicationException e) {
                 System.out.println("Blocked (duplicate): " + e.getMessage());
             } catch (CandidateNotEligibleException e) {
                 System.out.println("Application NOT created - " + e.getMessage());
-            } catch (IllegalArgumentException | CandidateNotFoundException | JobNotFoundException e) {
+            } catch (InvalidStatusTransitionException e) {
+                System.out.println("Not allowed: " + e.getMessage());
+            } catch (IllegalArgumentException | CandidateNotFoundException | JobNotFoundException
+                     | ApplicationNotFoundException e) {
                 System.out.println("Error: " + e.getMessage());
             } catch (SQLException e) {
                 System.out.println("Database error: " + e.getMessage());
@@ -99,6 +112,47 @@ public class ApplicationMenu {
     private void byJob() throws SQLException, JobNotFoundException {
         String code = InputUtil.readString("Job code: ");
         printTable(service.getApplicationsByJob(code));
+    }
+
+    private void updateStatus() throws SQLException, ApplicationNotFoundException,
+            InvalidStatusTransitionException {
+        String code = InputUtil.readString("Application code (example APP-2026-0001): ");
+        Application a = service.getByCode(code);
+
+        System.out.println("Application : " + a.getApplicationCode() + " (" + a.getCandidateCode()
+                + " -> " + a.getJobCode() + ")");
+        System.out.println("Eligibility : " + a.getEligibilityStatus());
+        System.out.println("Current     : " + a.getApplicationStatus());
+        System.out.println("Next allowed: " + service.getAllowedNextStatuses(a));
+
+        String newStatus = InputUtil.readString("New status: ");
+        String remarks = InputUtil.readString("Remarks (required for REJECTED): ");
+
+        String oldStatus = a.getApplicationStatus();
+        Application updated = service.changeStatus(code, newStatus, remarks);
+        System.out.println("Status changed: " + oldStatus + " -> " + updated.getApplicationStatus());
+    }
+
+    private void history() throws SQLException, ApplicationNotFoundException {
+        String code = InputUtil.readString("Application code: ");
+        List<ApplicationHistory> list = service.getHistory(code);
+        if (list.isEmpty()) {
+            System.out.println("No history found.");
+            return;
+        }
+        String line = "-".repeat(104);
+        System.out.println(line);
+        System.out.printf("%-16s %-20s %-20s %-16s %s%n", "WHEN", "FROM", "TO", "BY", "REMARKS");
+        System.out.println(line);
+        for (ApplicationHistory h : list) {
+            System.out.printf("%-16s %-20s %-20s %-16s %s%n",
+                    h.getChangedAt() == null ? "" : h.getChangedAt().format(WHEN),
+                    h.getOldStatus() == null ? "(none)" : h.getOldStatus(),
+                    h.getNewStatus(), cut(h.getChangedByName(), 16),
+                    h.getRemarks() == null ? "" : h.getRemarks());
+        }
+        System.out.println(line);
+        System.out.println(list.size() + " change(s).");
     }
 
     private void printTable(List<Application> list) {
