@@ -1,8 +1,10 @@
 package util;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Scanner;
 
-/** Safe console input. Re-asks instead of crashing on bad numbers. */
+/** Safe console input. Re-asks instead of crashing on bad numbers or dates. */
 public class InputUtil {
 
     private static final Scanner SC = new Scanner(System.in);
@@ -32,6 +34,18 @@ public class InputUtil {
                 return Double.parseDouble(s);
             } catch (NumberFormatException e) {
                 System.out.println("  Please enter a number (example: 72.5).");
+            }
+        }
+    }
+
+    /** Reads a date in yyyy-MM-dd format. */
+    public static LocalDate readDate(String prompt) {
+        while (true) {
+            String s = readString(prompt);
+            try {
+                return LocalDate.parse(s);
+            } catch (DateTimeParseException e) {
+                System.out.println("  Please enter a date as yyyy-MM-dd (example: 2027-03-31).");
             }
         }
     }
@@ -66,6 +80,20 @@ public class InputUtil {
                 return Double.parseDouble(s);
             } catch (NumberFormatException e) {
                 System.out.println("  Please enter a number (example: 72.5).");
+            }
+        }
+    }
+
+    public static LocalDate readDateKeep(String label, LocalDate current) {
+        while (true) {
+            String s = readString(label + " [" + current + "] (yyyy-MM-dd): ");
+            if (s.isEmpty()) {
+                return current;
+            }
+            try {
+                return LocalDate.parse(s);
+            } catch (DateTimeParseException e) {
+                System.out.println("  Please enter a date as yyyy-MM-dd (example: 2027-03-31).");
             }
         }
     }
