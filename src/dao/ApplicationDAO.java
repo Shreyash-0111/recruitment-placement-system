@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import model.Application;
+import model.ApplicationHistory;
 import util.DBConnection;
 
 /**
@@ -119,6 +120,77 @@ public class ApplicationDAO {
              ResultSet rs = ps.executeQuery()) {
             return rs.next() ? rs.getInt(1) : 1;
         }
+    }
+
+    /**
+     * Changes the status and writes a history row, in one transaction.
+     * The UPDATE only succeeds if the status is still oldStatus, so two users cannot overwrite each other.
+     * Returns false (and changes nothing) if the status was already changed by someone else.
+     */
+    public boolean updateStatus(int applicationId, String oldStatus, String newStatus, String remarks,
+                                int changedBy) throws SQLException {
+        String sql = "UPDATE applications SET application_status=? WHERE application_id=? AND application_status=?";
+        String historySql = "INSERT INTO application_history (application_id, old_status, new_status, remarks, "
+                          + "changed_by) VALUES (?,?,?,?,?)";
+
+        try (Connection con = DBConnection.getConnection()) {
+            con.setAutoCommit(false);
+            try {
+                int updated;
+                try (PreparedStatement ps = con.prepareStatement(sql)) {
+                    ps.setString(1, newStatus);
+                    ps.setInt(2, applicationId);
+                    ps.setString(3, oldStatus);
+                    updated = ps.executeUpdate();
+                }
+                if (updated == 0) {
+                    con.rollback();
+                    return false;
+                }
+                try (PreparedStatement ps = con.prepareStatement(historySql)) {
+                    ps.setInt(1, applicationId);
+                    ps.setString(2, oldStatus);
+                    ps.setString(3, newStatus);
+                    ps.setString(4, remarks);
+                    ps.setInt(5, changedBy);
+                    ps.executeUpdate();
+                }
+                con.commit();
+                return true;
+            } catch (SQLException e) {
+                con.rollback();
+                throw e;
+            }
+        }
+    }
+
+    /** All status changes of one application, oldest first. */
+    public List<ApplicationHistory> findHistory(int applicationId) throws SQLException {
+        String sql = "SELECT h.history_id, h.application_id, h.old_status, h.new_status, h.remarks, "
+                   + "h.changed_by, u.full_name, h.changed_at "
+                   + "FROM application_history h JOIN users u ON u.user_id = h.changed_by "
+                   + "WHERE h.application_id=? ORDER BY h.history_id";
+        List<ApplicationHistory> list = new ArrayList<>();
+        try (Connection con = DBConnection.getConnection();
+             PreparedStatement ps = con.prepareStatement(sql)) {
+            ps.setInt(1, applicationId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    ApplicationHistory h = new ApplicationHistory();
+                    h.setHistoryId(rs.getLong("history_id"));
+                    h.setApplicationId(rs.getInt("application_id"));
+                    h.setOldStatus(rs.getString("old_status"));
+                    h.setNewStatus(rs.getString("new_status"));
+                    h.setRemarks(rs.getString("remarks"));
+                    h.setChangedBy(rs.getInt("changed_by"));
+                    h.setChangedByName(rs.getString("full_name"));
+                    Timestamp ts = rs.getTimestamp("changed_at");
+                    h.setChangedAt(ts == null ? null : ts.toLocalDateTime());
+                    list.add(h);
+                }
+            }
+        }
+        return list;
     }
 
     // ---------- private helpers ----------
